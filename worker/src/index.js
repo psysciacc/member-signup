@@ -3,8 +3,10 @@
 // Routes:
 //   POST /submit    - receives the public signup form, stores it in D1, emails an admin
 //                      an approve/deny link via SendGrid
-//   GET  /decision   - approve/deny link target; verifies the signed token, updates the
-//                      row, and (on approve) creates the person as a Canvas user
+//   GET  /decision   - approve/deny link target; verifies the signed token and shows a
+//                      confirmation button, changing nothing
+//   POST /decision   - sent by that button; updates the row and (on approve) creates
+//                      the person as a Canvas user
 //
 // Required secrets (wrangler secret put <NAME>):
 //   SENDGRID_API_KEY   - SendGrid API key with mail-send scope
@@ -32,6 +34,12 @@ async function hmacHex(secret, message) {
   );
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Anything a visitor typed must go through this before it lands in HTML.
+function escapeHtml(value) {
+  const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  return String(value ?? "").replace(/[&<>"']/g, (c) => entities[c]);
 }
 
 function html(body, status = 200) {
@@ -260,8 +268,8 @@ Notes: ${notes || "(none)"}
 
 Approve: ${approveUrl}
 Deny: ${denyUrl}`,
-    html: `<p><strong>${first} ${last}</strong> &lt;${email}&gt; signed up.</p>
-      <p>PSA: ${joinAccelerator}<br>ManyLanguages: ${joinManyLanguages}<br>Notes: ${notes || "(none)"}</p>
+    html: `<p><strong>${escapeHtml(first)} ${escapeHtml(last)}</strong> &lt;${escapeHtml(email)}&gt; signed up.</p>
+      <p>PSA: ${joinAccelerator}<br>ManyLanguages: ${joinManyLanguages}<br>Notes: ${escapeHtml(notes || "(none)")}</p>
       <p>
         <a href="${approveUrl}" style="padding:10px 18px;background:#2e7d32;color:#fff;text-decoration:none;border-radius:4px;margin-right:10px">Approve</a>
         <a href="${denyUrl}" style="padding:10px 18px;background:#c62828;color:#fff;text-decoration:none;border-radius:4px">Deny</a>
@@ -296,11 +304,25 @@ async function handleDecision(request, env) {
     return html(`<h3>Already ${row.status}</h3><p>No action taken.</p>`);
   }
 
+  const name = escapeHtml(`${row.first_name} ${row.last_name}`);
+
+  // Opening the emailed link (GET) only shows this page. Mail scanners follow
+  // links on their own, so nothing changes until the button sends a POST.
+  if (request.method === "GET") {
+    const label = action === "approve" ? "Confirm approval" : "Confirm denial";
+    return html(
+      `<h3>${label}?</h3>
+       <p><strong>${name}</strong> &lt;${escapeHtml(row.email)}&gt;</p>
+       <p>Notes: ${escapeHtml(row.notes || "(none)")}</p>
+       <form method="post"><button type="submit" style="padding:10px 18px">${label}</button></form>`,
+    );
+  }
+
   if (action === "deny") {
     await env.DB.prepare("UPDATE signups SET status = 'denied', decided_at = ? WHERE id = ?")
       .bind(new Date().toISOString(), id)
       .run();
-    return html(`<h3>Denied</h3><p>${row.first_name} ${row.last_name} was marked as denied.</p>`);
+    return html(`<h3>Denied</h3><p>${name} was marked as denied.</p>`);
   }
 
   // action === "approve"
@@ -324,11 +346,11 @@ async function handleDecision(request, env) {
       .bind(new Date().toISOString(), id)
       .run();
     return html(
-      `<h3>Approved</h3><p>${row.first_name} ${row.last_name} was added to Canvas (${sisId}) and enrolled as Researcher in ${courseIds.length} course(s).</p>`,
+      `<h3>Approved</h3><p>${name} was added to Canvas (${sisId}) and enrolled as Researcher in ${courseIds.length} course(s).</p>`,
     );
   } catch (err) {
     return html(
-      `<h3>Approved, but Canvas enrollment failed</h3><p>${row.first_name} ${row.last_name}'s status was NOT changed. Error: ${err.message}</p>`,
+      `<h3>Approved, but Canvas enrollment failed</h3><p>${name}'s status was NOT changed. Error: ${escapeHtml(err.message)}</p>`,
       500,
     );
   }
@@ -461,7 +483,7 @@ export default {
       }
     }
 
-    if (url.pathname === "/decision" && request.method === "GET") {
+    if (url.pathname === "/decision" && ["GET", "POST"].includes(request.method)) {
       return handleDecision(request, env);
     }
 
