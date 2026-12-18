@@ -3,10 +3,8 @@
 // Routes:
 //   POST /submit    - receives the public signup form, stores it in D1, emails an admin
 //                      an approve/deny link via SendGrid
-//   GET  /decision   - approve/deny link target; verifies the signed token and shows a
-//                      confirmation button, changing nothing
-//   POST /decision   - sent by that button; updates the row and (on approve) creates
-//                      the person as a Canvas user
+//   GET  /decision   - approve/deny link target; verifies the signed token, updates the
+//                      row and (on approve) creates the person as a Canvas user
 //
 // Required secrets (wrangler secret put <NAME>):
 //   SENDGRID_API_KEY   - SendGrid API key with mail-send scope
@@ -306,18 +304,6 @@ async function handleDecision(request, env) {
 
   const name = escapeHtml(`${row.first_name} ${row.last_name}`);
 
-  // Opening the emailed link (GET) only shows this page. Mail scanners follow
-  // links on their own, so nothing changes until the button sends a POST.
-  if (request.method === "GET") {
-    const label = action === "approve" ? "Confirm approval" : "Confirm denial";
-    return html(
-      `<h3>${label}?</h3>
-       <p><strong>${name}</strong> &lt;${escapeHtml(row.email)}&gt;</p>
-       <p>Notes: ${escapeHtml(row.notes || "(none)")}</p>
-       <form method="post"><button type="submit" style="padding:10px 18px">${label}</button></form>`,
-    );
-  }
-
   if (action === "deny") {
     await env.DB.prepare("UPDATE signups SET status = 'denied', decided_at = ? WHERE id = ?")
       .bind(new Date().toISOString(), id)
@@ -483,7 +469,7 @@ export default {
       }
     }
 
-    if (url.pathname === "/decision" && ["GET", "POST"].includes(request.method)) {
+    if (url.pathname === "/decision" && request.method === "GET") {
       return handleDecision(request, env);
     }
 

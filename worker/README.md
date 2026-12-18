@@ -4,9 +4,8 @@ Cloudflare Worker that backs the signup form in `index.html`. It:
 
 1. `POST /submit` — stores a new signup in a private D1 database and emails the admin
    an Approve / Deny link (SendGrid).
-2. `GET /decision` — the target of those email links. Verifies a signed token and shows a
-   confirmation button, changing nothing (so mail scanners that open links can't approve
-   anyone). The button sends `POST /decision`, which then:
+2. `GET /decision` — the target of those email links. Verifies a signed token, then (one click, no
+   second confirmation):
    - **Deny** marks the row denied. Nothing else happens.
    - **Approve** creates the person as a Canvas user under `CANVAS_ACCOUNT_ID` via the
      Canvas REST API (the same API `rcanvas` wraps), and marks the row approved. Canvas
